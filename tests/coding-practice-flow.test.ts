@@ -55,9 +55,7 @@ test("real coding registration poses once, processes revisions before continuati
   const input = {
     statement: "Implement **square**.", mode: "composition",
     modelSolution: "```js\nfunction square(x) { return x * x; }\n```\n\nCOMMITTED_SOLUTION",
-    payload: { language: "JavaScript", starterCode: "function square(x) {}", tests: {
-      program: process.execPath, args: ["-"], code: "const fs=require('node:fs'),vm=require('node:vm'),scope={};vm.runInNewContext(fs.readFileSync('answer.txt','utf8'),scope);if(scope.square(3)!==9){console.error('Expected 9');process.exitCode=1;}else console.log('Observed test passed');",
-    } },
+    payload: { language: "JavaScript", starterCode: "function square(x) {}" },
   };
   const posed = await tool.execute("coding-pose", input);
   assert.notEqual(posed.isError, true);
@@ -95,15 +93,15 @@ test("real coding registration poses once, processes revisions before continuati
   assert.equal(submissions().length, 1);
   assert.equal(submissions()[0]!.submission, wrong);
   assert.equal(submissions()[0]!.thinking, "First reasoning");
-  assert.equal(readTestResult((submissions()[0]!.processing as { result: unknown }).result)?.status, "failed");
-  assert.match(modelInputs[0]!, /Expected 9/);
+  assert.equal(readTestResult((submissions()[0]!.processing as { result: unknown }).result)?.status, "not-run");
+  assert.match(modelInputs[0]!, /\\"status\\":\\"not-run\\"/);
   assert.ok(activeProblemOf(saved().messages));
   await post(revised, "Revised reasoning");
   assert.equal(submissions().length, 2);
   assert.equal(submissions()[1]!.submission, revised);
   assert.equal(submissions()[1]!.thinking, "Revised reasoning");
-  assert.equal(readTestResult((submissions()[1]!.processing as { result: unknown }).result)?.status, "passed");
-  assert.match(modelInputs[1]!, /Observed test passed/);
+  assert.equal(readTestResult((submissions()[1]!.processing as { result: unknown }).result)?.status, "not-run");
+  assert.match(modelInputs[1]!, /\\"status\\":\\"not-run\\"/);
   assert.ok(activeProblemOf(saved().messages), "Passing tests alone do not close the problem");
   assert.equal(modelSolutionForConclude(saved().messages, "coding-conclude"), undefined);
   await post(revised, "Ready for final assessment");
@@ -111,5 +109,5 @@ test("real coding registration poses once, processes revisions before continuati
   assert.equal(factories, 3, "Exactly one normal continuation per accepted attempt");
   assert.equal(activeProblemOf(saved().messages), null);
   assert.equal(modelSolutionForConclude(saved().messages, "coding-conclude"), input.modelSolution);
-  assert.deepEqual(fs.readdirSync(path.join(ctx.dataDirectory, "test-runs", snapshot.problemId)), []);
+  assert.equal(fs.existsSync(path.join(ctx.dataDirectory, "test-runs")), false);
 });

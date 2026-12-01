@@ -3,7 +3,7 @@
  * All runtime writes are confined to a disposable /tmp copy; evidence is retained.
  * Requires an existing matching host payload with grading, answered header/footer slots,
  * public mountBadge/mountMarkdown, and question Escape/confirmation support.
- * Syntax checking this file does not launch the host, browser, or test programs.
+ * Syntax checking this file does not launch the host or browser. Automatic tests are never executed.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -35,10 +35,8 @@ const starter = "function example() {\n    return 0;  \n}\n";
 const modelSolution = "```javascript\nfunction example() { return 42; }\n```\n\n**Why:** Return the requested value.";
 const exactAnswer = "  // verbatim learner code\n\tfunction example() { return 42; }  \n\n";
 const checkAnswer = "  // exact TEACH CHECK code\n\tfunction example() { return 41; }  \n\n";
-const errorAnswer = "  // accepted despite unavailable test program\n\tfunction example() { return 42; }  \n\n";
-const outputLiteral = '<script data-native-output="true">output only</script> & literal\n';
-const passedStdout = outputLiteral + "function returned 42\n";
-const reviewText = "Offline teacher reviewed the exact learner code, separate thinking, and recorded test-process outcome. Tests are observations, not proof of correctness.";
+const errorAnswer = "  // exact accepted code with an inert legacy recipe\n\tfunction example() { return 42; }  \n\n";
+const reviewText = "Offline teacher reviewed the exact learner code and separate thinking. Automatic tests are not executed; the recorded not-run observation is neither pass nor fail.";
 const dock = '[data-testid="plugin-question-dock"]';
 const editor = `${dock} [contenteditable="true"][aria-label="Code answer"]`;
 const thinking = `${dock} [contenteditable="true"][aria-label="Your thinking"]`;
@@ -54,19 +52,10 @@ const cleanEnv = {
   XDG_CONFIG_HOME: path.join(home, "config"), XDG_CACHE_HOME: path.join(home, "cache"),
   LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NODE_ENV: "production",
 };
-// Real installed Node reads teacher-authored driver code from stdin and the
-// learner submission from answer.txt. No runner implementation is imported.
-function semanticTests(expectedAnswer) {
-  return {
-    program: testNode,
-    args: ["-", "native literal argument <tag> & spaces"],
-    code: `const assert = require('node:assert/strict');\nconst fs = require('node:fs');\nconst vm = require('node:vm');\nassert.equal(process.argv[2], 'native literal argument <tag> & spaces');\nassert.equal(process.env.PATH, ${JSON.stringify(cleanEnv.PATH)});\nassert.equal(process.env.HOME, ${JSON.stringify(home)});\nassert.equal(process.env.LANG, ${JSON.stringify(cleanEnv.LANG)});\nconst answer = fs.readFileSync('answer.txt', 'utf8');\nassert.equal(answer, ${JSON.stringify(expectedAnswer)}, 'answer.txt must preserve every byte');\nprocess.stdout.write(${JSON.stringify(outputLiteral)});\nassert.equal(vm.runInNewContext(answer + '\\nexample()', Object.create(null), {timeout: 1000}), 42, 'EXPECTED_EXAMPLE_42');\nprocess.stdout.write('function returned 42\\n');\n`,
-  };
-}
-const predictTests = semanticTests(exactAnswer), checkTests = semanticTests(checkAnswer);
-const missingProgram = path.join(scratch, `definitely-missing-coding-test-${crypto.randomUUID()}`);
-assert.equal(fs.existsSync(missingProgram), false);
-const errorTests = { ...semanticTests(errorAnswer), program: missingProgram };
+// Historical executable recipes are inert: the backend never runs learner or
+// model code on the host. One legacy recipe is posed exactly once, on the third
+// check, to prove it is preserved but ignored. No runner implementation is imported.
+const legacyTests = { program: process.execPath, args: ["-"], code: "throw new Error('fixture must not execute');" };
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(test, label, timeout = 30_000) {
   const deadline = Date.now() + timeout;
@@ -144,7 +133,7 @@ const mock = http.createServer((req, res) => {
         pending.set(res, () => {
           if (review) { chunk({ content: reviewText }); chunk({}, "stop"); }
           else {
-            chunk({ tool_calls: [{ index: 0, id: toolCallId, type: "function", function: { name: "coding_question", arguments: JSON.stringify({ type: check ? "check" : "predict", nodeId: "coding_node", question: check ? "Read the coding check, then reveal and edit the function." : "Predict by editing this JavaScript function.", payload: { language: "javascript", starterCode: starter, tests: runError ? errorTests : check ? checkTests : predictTests, modelSolution } }) } }] }); chunk({}, "tool_calls");
+            chunk({ tool_calls: [{ index: 0, id: toolCallId, type: "function", function: { name: "coding_question", arguments: JSON.stringify({ type: check ? "check" : "predict", nodeId: "coding_node", question: check ? "Read the coding check, then reveal and edit the function." : "Predict by editing this JavaScript function.", payload: { language: "javascript", starterCode: starter, ...(runError ? { tests: legacyTests } : {}), modelSolution } }) } }] }); chunk({}, "tool_calls");
           }
           res.end("data: [DONE]\n\n");
         });
@@ -394,22 +383,10 @@ try {
     (evidence.answeredThinking ??= []).push({ index, text, readingText, readingDefaultOpen: readingText !== undefined, answerDefaultClosed: true, answerInCard: true, quoteStyle });
   }
 
-  function assertGradeEnvelope(details, status) {
-    assert.deepEqual(Object.keys(details.grading ?? {}), ["result"], "A product process observation is a genuine grading.result, not a host grading error");
-    const result = details.grading.result;
-    assert.equal(result.status, status);
-    assert.deepEqual(Object.keys(result).sort(), ["status", "exitCode", "stdout", "stderr", "stdoutTruncated", "stderrTruncated", ...(status === "error" ? ["message"] : [])].sort());
-    assert.equal(result.stdoutTruncated, false); assert.equal(result.stderrTruncated, false);
-    if (status === "passed") {
-      assert.equal(result.exitCode, 0); assert.equal(result.stdout, passedStdout); assert.equal(result.stderr, "");
-    } else if (status === "failed") {
-      assert.equal(result.exitCode, 1); assert.equal(result.stdout, outputLiteral);
-      assert.match(result.stderr, /AssertionError/); assert.match(result.stderr, /EXPECTED_EXAMPLE_42/);
-    } else {
-      assert.equal(result.exitCode, null); assert.equal(result.stdout, ""); assert.equal(result.stderr, "");
-      assert.match(result.message, /ENOENT/); assert.ok(result.message.includes(missingProgram));
-    }
-    return result;
+  function assertGradeEnvelope(details) {
+    assert.deepEqual(Object.keys(details.grading ?? {}), ["result"], "A product observation is a genuine grading.result, not a host grading error");
+    assert.deepEqual(details.grading.result, { status: "not-run", exitCode: null, stdout: "", stderr: "", stdoutTruncated: false, stderrTruncated: false, message: "No isolated test runner is available." }, "Every accepted answer records the exact neutral not-run observation");
+    return details.grading.result;
   }
   async function assertAnsweredTests(index, result, answer) {
     const cards = await page.$$('[data-testid="plugin-question-answered"]'); assert.equal(cards.length, index + 1);
@@ -418,7 +395,7 @@ try {
     assert.equal(await card.$$eval(".lh-coding-test-result", nodes => nodes.length), 1);
     assert.equal(await card.$$eval(".lh-coding-prompt", nodes => nodes.length), 1);
     assert.equal(await card.$eval(".lh-coding-prompt", node => node.textContent), index === 0 ? "Predict by editing this JavaScript function." : "Read the coding check, then reveal and edit the function.", "Answered history keeps the original saved prompt visible");
-    const label = result.status === "passed" ? "Tests passed" : result.status === "failed" ? "Tests failed" : "Could not run tests";
+    const label = "Tests not run";
     const presentation = await output.evaluate((root, label) => {
       const card = root.closest('[data-testid="plugin-question-answered"]');
       const heading = card.firstElementChild, hostLabel = heading.firstChild;
@@ -439,9 +416,7 @@ try {
     assert.equal(presentation.hostLabel, "Coding question"); assert.equal(presentation.afterHostLabel, true);
     assert.equal(presentation.inHeadingNotBody, true, "The public headerContainer badge is in the host heading suffix, outside the result body");
     assert.equal(presentation.badgeCount, 1); assert.equal(presentation.badgeStatus, result.status);
-    if (result.status === "passed") assert.equal(presentation.color, presentation.green);
-    else if (result.status === "failed") assert.equal(presentation.color, presentation.red);
-    else { assert.notEqual(presentation.color, presentation.green); assert.notEqual(presentation.color, presentation.red); }
+    assert.notEqual(presentation.color, presentation.green); assert.notEqual(presentation.color, presentation.red, "Neutral not-run is neither pass nor fail");
     const toggle = await output.$(".lh-coding-test-output > button");
     assert.equal(await toggle.evaluate(node => node.textContent), "Test output");
     assert.equal(await toggle.evaluate(node => node.getAttribute("aria-expanded")), "false", "Test output starts collapsed");
@@ -482,14 +457,10 @@ try {
           label: frame.querySelector(".lh-coding-question__header").textContent, tag: frame.lastElementChild.tagName, editable: frame.lastElementChild.isContentEditable,
           preWrap: getComputedStyle(frame.lastElementChild).whiteSpace, codeEditors: frame.querySelectorAll(".cm-editor").length })) };
     });
-    assert.deepEqual(frames.outputs.map(output => output.label), [...(result.stdout !== "" ? ["Stdout"] : []), ...(result.stderr !== "" ? ["Stderr"] : [])]);
-    for (const output of frames.outputs) {
-      assert.deepEqual(output.frame, frames.answer); assert.deepEqual(output.header, frames.answerHeader);
-      assert.equal(output.tag, "PRE"); assert.equal(output.editable, false); assert.equal(output.preWrap, "pre-wrap"); assert.equal(output.codeEditors, 0);
-    }
-    assert.deepEqual(await output.$$eval("pre", nodes => nodes.map(node => node.textContent)), [result.stdout, result.stderr].filter(text => text !== ""), "Nonempty streams remain exact escaped text; empty streams have no boxes");
-    assert.equal(await output.$$eval("script, [data-native-output]", nodes => nodes.length), 0, "Output must be escaped text, not HTML");
-    if (result.message !== undefined) assert.ok((await output.evaluate(node => node.textContent)).includes(result.message));
+    assert.deepEqual(frames.outputs, [], "A not-run observation never has stdout/stderr stream boxes");
+    assert.deepEqual(await output.$$eval("pre", nodes => nodes.map(node => node.textContent)), [], "No process output exists when tests are not run");
+    assert.equal(await output.$$eval("script, [data-native-output]", nodes => nodes.length), 0);
+    assert.ok((await output.evaluate(node => node.textContent)).includes("No isolated test runner is available."), "Expanded disclosure shows the exact not-run reason");
     const submitted = await card.$('[aria-label="Submitted code"]');
     assert.equal(await submitted.evaluate(node => node.getAttribute("contenteditable")), "false");
     assert.equal(await submitted.$$eval(".cm-line", lines => lines.map(line => line.textContent).join("\n")), answer);
@@ -508,7 +479,7 @@ try {
     assert.equal(await model.$eval('strong', node => node.textContent), "Why:");
     await modelToggle.click();
     assert.equal(await model.$$eval('[data-plugin-ui-widget]', nodes => nodes.length), 0);
-    (evidence.testPresentations ??= []).push({ index, label, result, ...presentation, disclosure, hover, focus, frames, order, initiallyCollapsed: true, expandedExactOutput: true, modelSolutionMarkdown: true });
+    (evidence.testPresentations ??= []).push({ index, label, result, ...presentation, disclosure, hover, focus, frames, order, initiallyCollapsed: true, noStreamBoxes: true, notRunReasonShown: true, modelSolutionMarkdown: true });
   }
 
   evidence.stage = "predict";
@@ -519,7 +490,7 @@ try {
   assert.equal(predict.pluginId, manifest.id); assert.equal(predict.typeId, "code"); assert.equal(predict.contractVersion, 1);
   assert.equal(predict.protocolVersion, 2); assert.equal(predict.requiresGrading, true);
   assert.equal(predict.input.type, "predict"); assert.equal(predict.input.nodeId, "coding_node");
-  assert.deepEqual(predict.input.payload, { language: "javascript", starterCode: starter, tests: predictTests, modelSolution }); assert.equal(predict.showThinking, true);
+  assert.deepEqual(predict.input.payload, { language: "javascript", starterCode: starter, modelSolution }); assert.equal(predict.showThinking, true);
   assert.equal(predictRecord.messages.some(message => message.role === "toolResult" && message.toolCallId === predict.occurrence.toolCallId), false, "No fake execution result or temporary pose acknowledgment");
   assert.equal(await code(dock), starter, "Built CodeMirror editor receives starterCode");
   assert.equal(await page.$eval(editor, node => !!node.closest("form")), false);
@@ -583,13 +554,13 @@ try {
   const beforeReview = await read();
   assert.equal(beforeReview.messages.at(-1).details.answer, exactAnswer, "Canonical native result saved before teacher emits review");
   const predictGrading = beforeReview.messages.at(-1).details.grading;
-  const predictTestResult = assertGradeEnvelope(beforeReview.messages.at(-1).details, "passed");
+  const predictTestResult = assertGradeEnvelope(beforeReview.messages.at(-1).details);
   const reviewRequest = evidence.providerRequests.at(-1); assert.equal(reviewRequest.phase, "predict review");
   const modelResult = reviewRequest.messages.at(-1);
   assert.equal(modelResult.role, "tool"); assert.equal(modelResult.tool_call_id, predict.occurrence.toolCallId);
   const predictModelAnswer = JSON.parse(modelResult.content);
   assert.equal(predictModelAnswer.answer, exactAnswer); assert.equal(predictModelAnswer.thinking, thinkingText);
-  assert.equal(predictModelAnswer.readingThinking, undefined); assert.deepEqual(predictModelAnswer.grading, predictGrading, "The actual next teacher request receives the genuine passing test observation");
+  assert.equal(predictModelAnswer.readingThinking, undefined); assert.deepEqual(predictModelAnswer.grading, predictGrading, "The actual next teacher request receives the genuine not-run observation");
   await release(); await waitSettled();
   await page.waitForSelector(dock, { hidden: true });
   await page.waitForFunction(text => document.querySelector("main")?.textContent.includes(text), {}, reviewText);
@@ -605,7 +576,7 @@ try {
   await assertAnsweredThinking(0, thinkingText);
   await assertAnsweredTests(0, predictTestResult, exactAnswer);
   evidence.predict = { snapshot: predict, submitted, result: answers[0], modelResult };
-  evidence.assertions.push("Native graded protocol-v2 predict snapshot; no pose result; starterCode; real Tab indentation and Enter/Shift+Enter auto-indented JavaScript newlines without submission; natural fold retains editor/draft/selection. Cmd/Ctrl+Enter runs installed Node with literal args, unchanged driver stdin, inherited disposable environment/PATH, and byte-exact answer.txt. Semantic function tests pass; the accepted canonical result and actual next teacher request preserve code, separate thinking, and the genuine grading.result. Green Tests passed badge occupies the host heading suffix after Coding question, outside the result body; Test output starts collapsed and expands to escaped exact text in stdout/stderr frames matching the saved-code frame, with quiet 11px text-only hover/focus controls below host thinking and above Model solution. A separate initially-closed Model solution at the card bottom renders the preserved fenced code and explanation through the real host Markdown helper. Synthetic composing/229 Enter guard probes do not submit.");
+  evidence.assertions.push("Native graded protocol-v2 predict snapshot; no pose result; starterCode; real Tab indentation and Enter/Shift+Enter auto-indented JavaScript newlines without submission; natural fold retains editor/draft/selection. Cmd/Ctrl+Enter accepts the exact code without executing anything: no process launches, no answer.txt is written, and the canonical result plus actual next teacher request preserve code, separate thinking, and the exact neutral grading.result not-run observation. Neutral Tests not run badge occupies the host heading suffix after Coding question, outside the result body; Test output starts collapsed and expands to the exact not-run reason without any stream boxes, with quiet 11px text-only hover/focus controls below host thinking and above Model solution. A separate initially-closed Model solution at the card bottom renders the preserved fenced code and explanation through the real host Markdown helper. Synthetic composing/229 Enter guard probes do not submit.");
   await screenshot("predict-reviewed");
 
   evidence.stage = "check";
@@ -633,7 +604,7 @@ try {
   const check = snapshots(await read()).at(-1);
   assert.equal(check.input.type, "check"); assert.equal(check.variant, "teach"); assert.notEqual(check.questionId, predict.questionId);
   assert.equal(check.protocolVersion, 2); assert.equal(check.requiresGrading, true);
-  assert.deepEqual(check.input.payload, { language: "javascript", starterCode: starter, tests: checkTests, modelSolution });
+  assert.deepEqual(check.input.payload, { language: "javascript", starterCode: starter, modelSolution });
   assert.notEqual(check.occurrence.toolCallId, predict.occurrence.toolCallId);
   await screenshot("check-revealed");
   await assertKeyboardRecovery(check, checkAnswer, checkThinking, readingText, "check");
@@ -647,7 +618,7 @@ try {
   assert.equal((await checkSubscribed).status(), 200);
   await until(() => pending.size === 1, "check teacher review waiting");
   const checkBeforeReview = await read(), checkResult = checkBeforeReview.messages.at(-1);
-  const checkTestResult = assertGradeEnvelope(checkResult.details, "failed");
+  const checkTestResult = assertGradeEnvelope(checkResult.details);
   assert.deepEqual({ ...checkResult.details, answeredAt: "timestamp" }, { kind: "plugin-question", questionId: check.questionId, pluginId: manifest.id, typeId: "code", contractVersion: 1, answer: checkAnswer, thinking: checkThinking, readingThinking: readingText, grading: { result: checkTestResult }, answeredAt: "timestamp" });
   assert.ok(Number.isFinite(Date.parse(checkResult.details.answeredAt)));
   assert.deepEqual(checkResult.lhQuestionOccurrence, check.occurrence);
@@ -658,7 +629,7 @@ try {
   assert.equal(checkModelAnswer.answer, checkAnswer);
   assert.equal(checkModelAnswer.thinking, checkThinking);
   assert.equal(checkModelAnswer.readingThinking, readingText);
-  assert.deepEqual(checkModelAnswer.grading, { result: checkTestResult }, "Failed semantic tests still reach the ordinary next teacher review with all three learner channels");
+  assert.deepEqual(checkModelAnswer.grading, { result: checkTestResult }, "The not-run observation still reaches the ordinary next teacher review with all three learner channels");
   await release(); await waitSettled(); await page.waitForSelector(dock, { hidden: true });
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="plugin-question-answered"]').length === 2);
   const checkSaved = (await page.$$(saved))[1]; assert.ok(checkSaved);
@@ -670,37 +641,36 @@ try {
   assert.equal(twoAnswers.length, 2);
   assert.deepEqual(twoAnswers[0], answers[0]); assert.deepEqual(twoAnswers[1], checkResult);
   evidence.check = { snapshot: check, submitted: checkSubmitted, result: checkResult, modelResult: checkModelResult, readingText, checkThinking };
-  evidence.assertions.push("Plain Enter from host thinking submits the native TEACH CHECK with exact code plus separate reading/multiline answer thinking. The real semantic assertion deliberately fails (41 instead of 42), exit 1 and assertion stderr are saved as grading.result, and the answer remains accepted/reviewed with all three channels intact. Red Tests failed badge in the host heading and initially-collapsed Test output present the actual escaped process output in matching native-looking code frames. Shift+Enter thinking newline and synthetic composing/229 guards remain covered. Reading thinking stays above the card/default-open, answer thinking inside/default-closed; pending fields retain native framing and no healthy Dismiss.");
+  evidence.assertions.push("Plain Enter from host thinking submits the native TEACH CHECK with exact code plus separate reading/multiline answer thinking. No test process runs: the same neutral not-run observation is saved as grading.result, and the answer remains accepted/reviewed with all three channels intact. Neutral Tests not run badge in the host heading and initially-collapsed Test output present the exact reason without stream boxes. Shift+Enter thinking newline and synthetic composing/229 guards remain covered. Reading thinking stays above the card/default-open, answer thinking inside/default-closed; pending fields retain native framing and no healthy Dismiss.");
   await screenshot("check-reviewed");
   await assertNoMic();
 
   evidence.stage = "check run error";
   await send("CODING_NATIVE_CHECK_RUN_ERROR");
   await page.waitForSelector('[data-testid="teach-check-reveal"]', { visible: true });
-  const errorReading = "Reading thoughts for a check whose configured executable is unavailable.";
-  const errorThinking = "Keep this accepted code and thinking even when the tests cannot launch.";
+  const errorReading = "Reading thoughts for a check carrying an inert legacy recipe.";
+  const errorThinking = "Keep this accepted code and thinking while automatic tests are not run.";
   await page.locator('[data-testid="reading-thinking-field"] [contenteditable="true"]').fill(errorReading);
   await page.locator('[data-testid="teach-check-reveal"]').click();
   await page.waitForSelector(editor, { visible: true }); await waitSettled();
   await assertHealthyFrame("run-error check");
   const errorCheck = snapshots(await read()).at(-1);
   assert.equal(errorCheck.input.type, "check"); assert.equal(errorCheck.protocolVersion, 2); assert.equal(errorCheck.requiresGrading, true);
-  assert.deepEqual(errorCheck.input.payload, { language: "javascript", starterCode: starter, tests: errorTests, modelSolution });
+  assert.deepEqual(errorCheck.input.payload, { language: "javascript", starterCode: starter, tests: legacyTests, modelSolution });
   assert.notEqual(errorCheck.questionId, check.questionId); assert.notEqual(errorCheck.occurrence.toolCallId, check.occurrence.toolCallId);
-  assert.equal(fs.existsSync(missingProgram), false, "The fresh absolute executable path really does not exist");
   await fillCode(errorAnswer); await page.locator(thinking).fill(errorThinking);
   await screenshot("run-error-draft");
   evidence.stage = "check run error review";
   const errorAnswered = post(input => input?.type === "plugin-question-answer" && input.questionId === errorCheck.questionId);
   const errorSubscribed = page.waitForResponse(response => new URL(response.url()).pathname === route + "/stream");
   await page.focus(thinking); await page.keyboard.press("Enter");
-  const errorResponse = await errorAnswered; assert.equal(errorResponse.status(), 200, "A launch error is a recorded test observation, not answer rejection");
+  const errorResponse = await errorAnswered; assert.equal(errorResponse.status(), 200, "A not-run observation is recorded, never an answer rejection");
   const errorSubmitted = JSON.parse(errorResponse.request().postData()).input;
   assert.deepEqual(errorSubmitted, { type: "plugin-question-answer", questionId: errorCheck.questionId, occurrence: errorCheck.occurrence, answer: errorAnswer, thinking: errorThinking, readingThinking: errorReading });
   assert.equal((await errorSubscribed).status(), 200);
   await until(() => pending.size === 1, "run-error teacher review waiting");
   const errorBeforeReview = await read(), errorResult = errorBeforeReview.messages.at(-1);
-  const errorTestResult = assertGradeEnvelope(errorResult.details, "error");
+  const errorTestResult = assertGradeEnvelope(errorResult.details);
   assert.deepEqual({ ...errorResult.details, answeredAt: "timestamp" }, { kind: "plugin-question", questionId: errorCheck.questionId, pluginId: manifest.id, typeId: "code", contractVersion: 1, answer: errorAnswer, thinking: errorThinking, readingThinking: errorReading, grading: { result: errorTestResult }, answeredAt: "timestamp" });
   assert.ok(Number.isFinite(Date.parse(errorResult.details.answeredAt)));
   assert.deepEqual(errorResult.lhQuestionOccurrence, errorCheck.occurrence);
@@ -718,7 +688,7 @@ try {
   assert.equal(priorAnswers.length, 3);
   assert.deepEqual(priorAnswers.slice(0, 2), twoAnswers); assert.deepEqual(priorAnswers[2], errorResult);
   evidence.runError = { snapshot: errorCheck, submitted: errorSubmitted, result: errorResult, modelResult: errorModelResult };
-  evidence.assertions.push("A fresh unique native check uses a definitely-missing absolute executable: its launch error is saved as product grading.result status error, exitCode null, rather than blocking/rejecting the answer. All three learner channels and the actual error observation reach the next teacher request. Neutral Could not run tests badge remains in the host heading suffix above read-only accepted code; collapsed Test output expands to the exact launch message without empty-stream boxes. Model solution remains at the bottom below host thinking. Both earlier answers remain byte-for-byte unchanged.");
+  evidence.assertions.push("A fresh unique native check carries an inert legacy executable recipe: it is preserved in the saved payload yet never executed, and the identical neutral not-run result is saved as grading.result rather than blocking/rejecting the answer. All three learner channels and the actual not-run observation reach the next teacher request. Neutral Tests not run badge remains in the host heading suffix above read-only accepted code; collapsed Test output expands to the exact reason without stream boxes. Model solution remains at the bottom below host thinking. Both earlier answers remain byte-for-byte unchanged.");
   await screenshot("run-error-reviewed");
   await assertNoMic();
 

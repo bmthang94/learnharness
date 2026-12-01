@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -8,7 +10,9 @@ import { activate } from "../src/backend.ts";
 import type { CodingPayload } from "../src/contract.ts";
 import { readTestResult } from "../src/test-result.ts";
 
-test("practice processor observes repeated submissions, keeps thinking/solution separate, and cooperates with cancellation", async (t) => {
+const notRun = { status: "not-run", exitCode: null, stdout: "", stderr: "", stdoutTruncated: false, stderrTruncated: false, message: "No isolated test runner is available." };
+
+test("practice processor never executes, observes repeated submissions neutrally, keeps thinking/solution separate, and cooperates with cancellation", async (t) => {
   const dataDirectory = await mkdtemp(path.join(os.tmpdir(), "coding-practice-test-"));
   t.after(() => rm(dataDirectory, { recursive: true, force: true }));
   let processSubmission!: (context: PluginProblemProcessingContext<CodingPayload, string>) => JsonValue | Promise<JsonValue>;
@@ -20,13 +24,12 @@ test("practice processor observes repeated submissions, keeps thinking/solution 
     registerInstructions() { return () => { disposed++; }; },
   } as unknown as PluginBackendContext);
   t.after(() => { if (!disposed) cleanup(); });
+  const spawn = t.mock.method(childProcess, "spawn", () => { assert.fail("Coding submissions must not spawn a process"); });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); assert.equal(spawn.mock.callCount(), 0); });
   const payload: CodingPayload = {
     language: "JavaScript", starterCode: "function square(x) {}",
-    tests: { program: process.execPath, args: ["-"], code: `const fs=require('node:fs'),vm=require('node:vm'),scope={};
-const code=fs.readFileSync('answer.txt','utf8');
-if(code.includes('PRIVATE_THINKING')||code.includes('PRIVATE_SOLUTION'))throw Error('Mixed input channels');
-vm.runInNewContext(code,scope);
-if(scope.square(3)!==9){console.error('Expected 9');process.exitCode=1;}else console.log('Test passed');` },
+    tests: { program: process.execPath, args: ["-"], code: "throw new Error('fixture must not execute');" },
   };
   const input = Object.freeze({ statement: "Implement square", mode: "composition" as const, modelSolution: "```js\nthrow Error('PRIVATE_SOLUTION must never run');\n```", payload });
   const controller = new AbortController();
@@ -34,27 +37,19 @@ if(scope.square(3)!==9){console.error('Expected 9');process.exitCode=1;}else con
     chatId: "fixture", problemId: "practice-same-problem", contractVersion: 1, input,
     submission: "  function square(x) { return x; }  \n\n", thinking: "PRIVATE_THINKING", signal: controller.signal,
   };
-  const failed = readTestResult(await processSubmission(context));
-  assert.equal(failed?.status, "failed");
-  assert.equal(failed?.exitCode, 1);
-  assert.match(failed!.stderr, /Expected 9/);
+  const first = readTestResult(await processSubmission(context));
+  assert.deepEqual(first, notRun);
   const revised = "  function square(x) { return x * x; }  \n\n";
-  const passed = readTestResult(await processSubmission({ ...context, submission: revised }));
-  assert.equal(passed?.status, "passed");
-  assert.equal(passed?.stdout, "Test passed\n");
+  const repeated = readTestResult(await processSubmission({ ...context, submission: revised }));
+  assert.deepEqual(repeated, notRun);
+  const withoutRecipe = readTestResult(await processSubmission({ ...context, input: { ...input, payload: { language: "JavaScript", starterCode: "function square(x) {}" } } }));
+  assert.deepEqual(withoutRecipe, notRun);
   assert.equal(context.thinking, "PRIVATE_THINKING");
   assert.equal(context.submission, "  function square(x) { return x; }  \n\n");
-  assert.equal("assessment" in passed!, false);
-  assert.equal("correct" in passed!, false);
-  const unavailable = readTestResult(await processSubmission({ ...context, input: { ...input, payload: { ...payload, tests: { ...payload.tests, program: "coding-practice-missing-program-fixture" } } } }));
-  assert.equal(unavailable?.status, "error");
-  assert.equal(unavailable?.exitCode, null);
-  assert.match(unavailable!.message!, /launch/i);
-  const pending = Promise.resolve(processSubmission({ ...context, input: { ...input, payload: { ...payload, tests: { ...payload.tests, code: "setInterval(()=>{},1000);" } } } }));
-  const timer = setTimeout(() => controller.abort(), 100);
-  try { await assert.rejects(pending, { name: "AbortError" }); }
-  finally { clearTimeout(timer); }
-  assert.deepEqual(await readdir(path.join(dataDirectory, "test-runs", context.problemId)), []);
+  assert.equal("assessment" in repeated!, false);
+  assert.equal("correct" in repeated!, false);
+  assert.deepEqual(await readdir(dataDirectory), []);
+  controller.abort();
   await assert.rejects(Promise.resolve().then(() => processSubmission(context)), { name: "AbortError" });
   cleanup();
   assert.equal(disposed, 4);

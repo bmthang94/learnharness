@@ -149,11 +149,11 @@ Read the [README](../plugins/coding-questions/README.md),
 [question contract](plugin-question-contract.md) and [problem contract](plugin-problem-contract.md).
 
 1. [`src/contract.ts`](../plugins/coding-questions/src/contract.ts): separate
-   teaching/practice definitions, payload schemas and model-facing execution policy.
+   teaching/practice definitions, payload schemas and model-facing no-execution policy.
 2. [`src/backend.ts`](../plugins/coding-questions/src/backend.ts): `gradeAnswer`
    and `processSubmission` registrations. Follow into
-   [`src/runner.ts`](../plugins/coding-questions/src/runner.ts) for literal program
-   arguments, working directories, output caps, cancellation and cleanup.
+   [`src/runner.ts`](../plugins/coding-questions/src/runner.ts) for the explicit
+   neutral not-run observation.
 3. [`src/main.ts`](../plugins/coding-questions/src/main.ts) and
    [`src/editor.ts`](../plugins/coding-questions/src/editor.ts): renderer registration,
    controlled editor values, readiness and editing-key integration.
@@ -165,12 +165,11 @@ Read the [README](../plugins/coding-questions/README.md),
    [`src/disclosure.ts`](../plugins/coding-questions/src/disclosure.ts): saved prompts,
    output badges, teaching solutions and bounded mount cleanup.
 5. [`tests/`](../plugins/coding-questions/tests/) and
-   [`scripts/build.mjs`](../plugins/coding-questions/scripts/build.mjs): real local
-   process tests, isolated browser fixture, bundles and dependency-license collection.
+   [`scripts/build.mjs`](../plugins/coding-questions/scripts/build.mjs): no-execution
+   contract tests, isolated browser fixture, bundles and dependency-license collection.
 
-**Code execution is not sandboxed.** Learner and teacher test programs run with user
-permissions and inherited environment. Timeouts and temporary directories are not
-security isolation. Passing tests are observations, not automatic correctness or
+The backend records Tests not run while no isolated runner is available. It does not
+run learner or model code on the host. Test observations are not automatic correctness or
 practice conclusion; the host's native lifecycle remains authoritative.
 
 ### Drawing Pad: contextual actions and learner input preparation
@@ -283,7 +282,7 @@ behavior.
 | Project | Plugin-only checks after prerequisite setup | Extra environment / boundary |
 | --- | --- | --- |
 | Flashcards | `npm run build`; `npm test` with its additional DOM-test prerequisite | `linkedom` is used by tests but not declared locally; the checkout supplies it. Native harness needs `puppeteer-core`, Chrome, Electron Node and a matching standalone host/digest. |
-| Coding questions | `npm run typecheck`, `npm test`, `npm run build`; `npm run test:browser` with Chrome | Unit tests launch real local Node processes. Browser host/Markdown are mocked. Native teaching harness needs a matching standalone host, Chrome and checkout macOS Electron; it is not a practice-turn check. |
+| Coding questions | `npm run typecheck`, `npm test`, `npm run build`; `npm run test:browser` with Chrome | Unit tests verify the no-process path; browser host/Markdown are mocked. Native teaching harness needs a matching standalone host, Chrome and checkout macOS Electron; it is not a practice-turn check. |
 | Drawing Pad | `npm run typecheck`, `npm test`, `npm run build` | `test:browser` imports private checkout host components/assets and dependencies; the exported kit alone cannot run it. No `test:native` script. |
 | Rich code blocks | `npm run typecheck`, `npm test`, `npm run build`; `npm run test:browser` with Chrome | Browser fixture uses built bundles and real rendering libraries with a mocked host. No `test:native` script. |
 | UI Showcase | `npm run typecheck`, `npm test`, `npm run build` | Native harness needs a matching standalone host/digest, readiness flag, Chrome and Electron Node; unit UI recorders do not establish real native layout/focus. |

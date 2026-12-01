@@ -9,6 +9,7 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 import { installModalDom } from "./modal-dom.ts";
 import type { PluginUi } from "../src/core/plugin-ui.ts";
 import { mountModelSolution } from "../plugins/coding-questions/src/solution-view.ts";
+import { mountTestResult } from "../plugins/coding-questions/src/result-view.ts";
 import { mountSavedQuestion } from "../plugins/coding-questions/src/question-view.ts";
 
 async function withHost(run: (fixture: {
@@ -108,6 +109,27 @@ it("coding model solution lazily uses real host Markdown for fenced code and exp
 	assert.equal(target.querySelector("[data-plugin-ui-widget]"), null);
 	await act(async () => { toggle.click(); scope.abort(); dispose(); dispose(); });
 	assert.equal(store.getSnapshot().length, 0);
+	assert.equal(target.textContent, "Keep me");
+}));
+
+it("coding not-run observation renders a neutral Tests not run badge and disclosure reason without stream output", async () => withHost(async ({ ui, target }) => {
+	const scope = new AbortController();
+	const result = { status: "not-run" as const, exitCode: null, stdout: "", stderr: "", stdoutTruncated: false, stderrTruncated: false, message: "No isolated test runner is available." };
+	let dispose!: () => void;
+	await act(async () => { dispose = mountTestResult(target, ui, result, scope.signal); });
+	const root = target.querySelector<HTMLElement>(".lh-coding-test-result")!;
+	assert.equal(root.dataset.testStatus, "not-run");
+	assert.ok(target.querySelector("[data-test-status='not-run']"));
+	assert.equal(target.textContent!.includes("Tests not run"), true);
+	assert.equal(target.textContent!.includes("Tests failed"), false);
+	const toggle = root.querySelector<HTMLButtonElement>(".lh-coding-test-output > button")!;
+	assert.equal(toggle.textContent, "Test output");
+	await act(async () => { toggle.click(); });
+	assert.equal(toggle.getAttribute("aria-expanded"), "true");
+	const body = root.querySelector(".lh-coding-disclosure__body")!;
+	assert.ok(body.textContent!.includes("No isolated test runner is available."));
+	assert.equal(body.querySelector("pre"), null);
+	await act(async () => { scope.abort(); dispose(); dispose(); });
 	assert.equal(target.textContent, "Keep me");
 }));
 

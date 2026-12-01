@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Compile } from "typebox/compile";
 import type { PluginBackendContext, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
 import { activate } from "../src/backend.ts";
-import { definition, instructions, practiceInstructions, problemDefinition, isReady, normalizeLineEndings, readTests } from "../src/contract.ts";
+import { definition, instructions, practiceInstructions, problemDefinition, isReady, normalizeLineEndings } from "../src/contract.ts";
 import { findLanguage } from "../src/editor.ts";
 
 const question = Compile(definition.questionSchema);
@@ -38,33 +38,36 @@ test("teacher question and practice problem register separately with role-scoped
   assert.deepEqual(calls.slice(4), ["instructions disposed", "instructions disposed", "problem disposed", "question disposed"]);
 });
 
-test("practice requires language and tests, shares the code schema and keeps the solution in host common fields", () => {
+test("practice requires only a language, accepts inert legacy recipes, shares the code schema and keeps the solution in host common fields", () => {
   const problem = Compile(problemDefinition.problemSchema);
+  assert.equal(problem.Check({ language: "Python" }), true);
   assert.equal(problem.Check({ language: "unknown-language", tests }), true);
   assert.equal(problem.Check({ language: "Python", starterCode: "", tests }), true);
-  for (const value of [{ language: "Python" }, { language: " ", tests }, { language: "Python", tests, modelSolution }, { language: "Python", tests, statement: "not payload" }, { language: "Python", tests: { ...tests, args: [1] } }]) assert.equal(problem.Check(value), false);
+  for (const value of [{}, { language: " " }, { language: "Python", modelSolution }, { language: "Python", statement: "not payload" }, { language: "Python", tests: { ...tests, args: [1] } }, { language: "Python", tests: {} }, { language: "Python", tests: null }]) assert.equal(problem.Check(value), false);
   assert.deepEqual(problemDefinition.submissionSchema, definition.answerSchema);
   assert.equal("conclude" in problemDefinition, false);
   assert.match(practiceInstructions, /repeated submissions/);
   assert.match(practiceInstructions, /Only the existing conclude tool/);
   assert.match(practiceInstructions, /Never execute the model solution/);
-  assert.match(practiceInstructions, /30-second/);
+  assert.match(practiceInstructions, /Automatic tests are not executed/);
+  assert.match(practiceInstructions, /Omit the legacy tests field/);
 });
 
 test("optional/empty starter code and arbitrary language, not a restricted language enum", () => {
-  for (const value of [{ language: "Python", tests, modelSolution }, { language: "unknown-language", starterCode: "", tests, modelSolution }, { language: "C++", starterCode: "  int x;\r\n", tests, modelSolution }]) assert.equal(question.Check(value), true);
+  for (const value of [{ language: "Python", modelSolution }, { language: "Python", tests, modelSolution }, { language: "unknown-language", starterCode: "", tests, modelSolution }, { language: "C++", starterCode: "  int x;\r\n", tests, modelSolution }]) assert.equal(question.Check(value), true);
   for (const value of [{}, { language: " \n", tests, modelSolution }, { language: 4, tests, modelSolution }, { language: "js", starterCode: null, tests, modelSolution }, { language: "js", hiddenReference: "no", tests, modelSolution }]) assert.equal(question.Check(value), false);
 });
 
-test("new questions require a literal program/args/code test recipe, without adding a runtime catalog", () => {
+test("new questions omit tests while supplied legacy recipes keep their literal shape validation, without adding a runtime catalog", () => {
+  assert.equal(question.Check({ language: "Python", modelSolution }), true);
   for (const recipe of [tests, { program: "/path with spaces/custom-runtime", args: ["--stdin", "a b", "$(literal)"], code: "some test program" }]) {
     assert.equal(question.Check({ language: "any-language", tests: recipe, modelSolution }), true);
   }
-  for (const recipe of [undefined, null, {}, { args: [], code: "test" }, { program: " \n", args: [], code: "test" }, { program: "node", code: "test" }, { program: "node", args: [1], code: "test" }, { program: "node", args: [], code: " \n" }, { ...tests, install: "something" }]) {
+  for (const recipe of [null, {}, { args: [], code: "test" }, { program: " \n", args: [], code: "test" }, { program: "node", code: "test" }, { program: "node", args: [1], code: "test" }, { program: "node", args: [], code: " \n" }, { ...tests, install: "something" }]) {
     assert.equal(question.Check({ language: "Python", tests: recipe, modelSolution }), false);
   }
-  assert.match(instructions, /answer\.txt/);
-  assert.match(instructions, /standard input/);
+  assert.match(instructions, /Automatic tests are not executed/);
+  assert.match(instructions, /Omit the legacy tests field/);
   assert.doesNotMatch(instructions, /version.check.*tool/i);
 });
 
@@ -77,14 +80,6 @@ test("new questions require a nonblank Markdown model solution, without changing
   assert.match(instructions, /modelSolution/);
   assert.match(instructions, /fenced code block/);
   assert.match(instructions, /not executed or automatically checked/);
-});
-
-test("grader recipe narrowing preserves literal strings/arguments and rejects unavailable input", () => {
-  const recipe = { program: "/a path/runtime", args: ["-", "$literal", ""], code: "  exact test\r\n\n" };
-  Object.freeze(recipe.args);
-  Object.freeze(recipe);
-  assert.deepEqual(readTests({ language: "anything", tests: recipe }), recipe);
-  for (const payload of [undefined, null, [], {}, { tests: null }, { tests: false }, { tests: {} }, { tests: { ...recipe, program: " \n" } }, { tests: { ...recipe, args: [1] } }, { tests: { ...recipe, code: " \n" } }]) assert.throws(() => readTests(payload), /unavailable|invalid/);
 });
 
 test("readiness and saved answer schema agree; never trim code", () => {

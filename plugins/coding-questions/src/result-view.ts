@@ -30,7 +30,7 @@ export function mountTestResult(container: HTMLElement, ui: Pick<PluginFrontendC
   signal.addEventListener("abort", dispose, { once: true });
   try {
     badge = ui.mountBadge(badgeRoot, {
-      text: result.status === "passed" ? "Tests passed" : result.status === "failed" ? "Tests failed" : "Could not run tests",
+      text: result.status === "passed" ? "Tests passed" : result.status === "failed" ? "Tests failed" : result.status === "not-run" ? "Tests not run" : "Could not run tests",
       ...(result.status === "passed" ? { color: "var(--color-green-500, #22c55e)" } : result.status === "failed" ? { color: "var(--color-red-500, #ef4444)" } : {}),
     }, { signal });
     if (disposed) { badge.dispose(); return dispose; }

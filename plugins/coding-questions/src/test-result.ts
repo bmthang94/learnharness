@@ -7,7 +7,7 @@ export type CodingTests = {
 
 /** A test-process observation, never a claim that the learner's code is correct. */
 export type CodingTestResult = {
-  status: "passed" | "failed" | "error";
+  status: "passed" | "failed" | "error" | "not-run";
   exitCode: number | null;
   stdout: string;
   stderr: string;
@@ -20,11 +20,12 @@ export type CodingTestResult = {
 export function readTestResult(value: unknown): CodingTestResult | null {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
   const result = value as Record<string, unknown>;
-  if (result.status !== "passed" && result.status !== "failed" && result.status !== "error") return null;
+  if (result.status !== "passed" && result.status !== "failed" && result.status !== "error" && result.status !== "not-run") return null;
   if (result.exitCode !== null && (typeof result.exitCode !== "number" || !Number.isSafeInteger(result.exitCode))) return null;
   if (result.status === "passed" && result.exitCode !== 0) return null;
   if (result.status === "failed" && (result.exitCode === null || result.exitCode === 0)) return null;
   if (typeof result.stdout !== "string" || typeof result.stderr !== "string" || typeof result.stdoutTruncated !== "boolean" || typeof result.stderrTruncated !== "boolean") return null;
   if (result.message !== undefined && typeof result.message !== "string") return null;
+  if (result.status === "not-run" && (result.exitCode !== null || result.stdout !== "" || result.stderr !== "" || result.stdoutTruncated || result.stderrTruncated)) return null;
   return result as CodingTestResult;
 }
